@@ -1,0 +1,14 @@
+{
+  "name": "lingstyle-design",
+  "owner": {
+    "name": "Lingstyle"
+  },
+  "plugins": [
+    {
+      "name": "lingstyle",
+      "version": "0.1.1",
+      "source": "./plugins/workbuddy",
+      "description": "在 Lingstyle 设计器中开发页面与组件。"
+    }
+  ]
+}

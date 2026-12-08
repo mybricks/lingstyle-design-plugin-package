@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- 与 resources/read 返回的 _meta.ui.csp 保持一致：卡片通过 esm.sh 加载 MCP Apps SDK -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://esm.sh; style-src 'unsafe-inline'; connect-src https://esm.sh; img-src data: https://esm.sh;">
+  <title>Lingstyle 项目</title>
+  <style>
+    :root { color-scheme: light dark; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    :root[data-theme="light"] { color-scheme: light; }
+    :root[data-theme="dark"] { color-scheme: dark; }
+    body { margin: 0; padding: 12px; }
+    .card { border: 1px solid light-dark(#e5e7eb, #454545); border-radius: 12px; padding: 14px; background: light-dark(#fff, #242424); }
+    .label { font-size: 12px; color: light-dark(#6b7280, #aaa); display: flex; align-items: center; gap: 6px; }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: light-dark(#9ca3af, #777); }
+    .dot[data-tone="ok"] { background: light-dark(#16a34a, #4ade80); }
+    .dot[data-tone="err"] { background: light-dark(#dc2626, #f87171); }
+    .title { font-size: 15px; font-weight: 600; margin: 6px 0; color: light-dark(#111827, #f3f4f6); }
+    .status { font-size: 12px; color: light-dark(#6b7280, #aaa); }
+    .status[data-tone="err"] { color: light-dark(#b91c1c, #fca5a5); }
+    .meta { font-size: 11px; color: light-dark(#9ca3af, #8a8a8a); margin-top: 8px; display: flex; gap: 10px; }
+    button { margin-top: 10px; font: inherit; font-size: 12px; padding: 5px 12px; border-radius: 8px; cursor: pointer;
+             border: 1px solid light-dark(#d1d5db, #4b4b4b); background: light-dark(#f9fafb, #333); color: inherit; }
+    button[hidden] { display: none; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="label"><span class="dot" id="dot"></span>Lingstyle 设计器</div>
+    <div class="title" id="title">等待选择项目</div>
+    <div class="status" id="status">正在连接</div>
+    <div class="meta">
+      <span id="relayed">已转发 0</span>
+      <span id="queued" hidden>待转发 0</span>
+    </div>
+    <button id="retry" hidden>重新连接</button>
+  </div>
+  <script type="module">
+    import { App } from 'https://esm.sh/@modelcontextprotocol/ext-apps@1/app-with-deps';
+
+    const MAX_FAILS = 5;
+    const IDLE_DELAY_MS = 300;     // 事件立即返回时避免空转
+    const MESSAGE_GAP_MS = 800;    // 两条消息之间的最小间隔，避免一次触发多轮对话
+
+    const app = new App({ name: 'lingstyle-project-card', version: '0.1.1', autoResize: true });
+    const title = document.getElementById('title');
+    const status = document.getElementById('status');
+    const dot = document.getElementById('dot');
+    const relayed = document.getElementById('relayed');
+    const queued = document.getElementById('queued');
+    const retry = document.getElementById('retry');
+
+    let sessionId = null;
+    let pumping = false;
+    let stopped = false;
+    let relayedCount = 0;
+    const messageQueue = [];
+
+    const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+    function setStatus(text, tone = 'wait') {
+      status.textContent = text;
+      status.dataset.tone = tone;
+      dot.dataset.tone = tone;
+    }
+
+    function renderCounters() {
+      relayed.textContent = `已转发 ${relayedCount}`;
+      queued.hidden = messageQueue.length === 0;
+      queued.textContent = `待转发 ${messageQueue.length}`;
+    }
+
+    function applyTheme(context) {
+      const theme = context?.theme;
+      if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
+    }
+
+    function renderState(data) {
+      title.textContent = data?.project?.title || '等待选择项目';
+      setStatus(data?.connected ? '设计器已连接' : '等待设计器连接', data?.connected ? 'ok' : 'wait');
+    }
+
+    // 宿主拒绝 app-only 工具时不值得重试，直接给出可执行的提示。
+    function isToolUnavailable(message) {
+      return /not found|unknown tool|not supported|-32601|-32602|visibility/i.test(message);
+    }
+
+    async function pump() {
+      if (pumping) return;
+      pumping = true;
+      stopped = false;
+      retry.hidden = true;
+      let fails = 0;
+
+      while (!stopped && sessionId) {
+        let data;
+        try {
+          const response = await app.callServerTool({ name: 'lingstyle_card_poll', arguments: { sessionId } });
+          const text = response.content?.[0]?.text;
+          if (response.isError) throw new Error(text || '读取设计器事件失败');
+          // 宿主可能只回 content 文本，也可能回 structuredContent，两种都兼容。
+          data = response.structuredContent || JSON.parse(text);
+          fails = 0;
+        } catch (error) {
+          const message = error?.message || String(error);
+          if (isToolUnavailable(message)) {
+            setStatus('宿主未开放卡片专用工具，请更新插件后重试', 'err');
+            break;
+          }
+          fails += 1;
+          if (fails >= MAX_FAILS) {
+            setStatus(`连接中断：${message}`, 'err');
+            break;
+          }
+          setStatus(`重连中 ${fails}/${MAX_FAILS}…`, 'err');
+          await sleep(Math.min(1000 * 2 ** (fails - 1), 8000));
+          continue;
+        }
+
+        renderState(data);
+
+        // daemon 用 splice(0) 消费事件，取走就没了：
+        // context 立即写入（daemon 侧只保留最新一条），message 进队列逐条转发。
+        for (const event of Array.isArray(data.events) ? data.events : []) {
+          if (event?.type === 'context' && event.payload) {
+            try {
+              await app.updateModelContext(event.payload);
+            } catch (error) {
+              console.warn('update-model-context 失败', error);
+            }
+          } else if (event?.type === 'message' && event.payload) {
+            messageQueue.push(event.payload);
+          }
+        }
+
+        if (messageQueue.length) {
+          const payload = messageQueue.shift();
+          renderCounters();
+          try {
+            await app.sendMessage({
+              ...payload,
+              _meta: { ...payload._meta, 'codebuddy.ai/sendMessageMode': 'send' },
+            });
+            relayedCount += 1;
+          } catch (error) {
+            setStatus(`消息转发失败：${error?.message || error}`, 'err');
+          }
+          renderCounters();
+          await sleep(MESSAGE_GAP_MS);
+          continue;
+        }
+
+        await sleep(IDLE_DELAY_MS);
+      }
+
+      pumping = false;
+      if (stopped) return;
+      retry.hidden = false;
+    }
+
+    retry.onclick = () => {
+      if (!sessionId) return;
+      void pump();
+    };
+
+    app.onhostcontextchanged = context => applyTheme(context);
+
+    app.ontoolresult = result => {
+      const next = result?.structuredContent?.sessionId;
+      if (!next) return;
+      const changed = next !== sessionId;
+      sessionId = next;
+      if (changed) {
+        messageQueue.length = 0;
+        relayedCount = 0;
+        renderCounters();
+      }
+      void pump();
+    };
+
+    try {
+      await app.connect();
+      // 连接时宿主可能已经推过 tool-result，先按当前 hostContext 上主题。
+      applyTheme(app.hostContext);
+      if (!sessionId) setStatus('等待卡片会话…');
+    } catch (error) {
+      setStatus(`连接失败：${error?.message || error}`, 'err');
+      retry.hidden = true;
+    }
+  </script>
+</body>
+</html>

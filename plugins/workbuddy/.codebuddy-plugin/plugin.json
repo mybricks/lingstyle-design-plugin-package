@@ -1,0 +1,29 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "lingstyle",
+  "version": "0.1.1",
+  "description": "在 Lingstyle 设计器中开发页面与组件。",
+  "author": {
+    "name": "Lingstyle"
+  },
+  "keywords": [
+    "lingstyle",
+    "design",
+    "mcp-app"
+  ],
+  "extensions": {
+    "ai.workbuddy": {
+      "schemaVersion": "1.0.0",
+      "display": {
+        "displayName": {
+          "zh": "Lingstyle 设计器",
+          "en": "Lingstyle Designer"
+        },
+        "description": {
+          "zh": "在 Lingstyle 设计器中开发页面与组件。",
+          "en": "Build pages and components inside the Lingstyle designer."
+        }
+      }
+    }
+  }
+}
