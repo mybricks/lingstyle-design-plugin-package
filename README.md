@@ -6,3 +6,14 @@
 
 - [Codex 安装说明](plugins/codex/CODEX.INSTALL.md)
 - [WorkBuddy 安装说明](plugins/workbuddy/INSTALL.md)
+
+## Codex
+
+```sh
+codex plugin marketplace add mybricks/lingstyle-design-plugin-package
+codex plugin add lingstyle@lingstyle-design
+```
+
+## WorkBuddy
+
+在 WorkBuddy 插件面板中添加 `plugins/workbuddy` 目录，具体步骤见 [安装说明](plugins/workbuddy/INSTALL.md)。
